@@ -2,6 +2,7 @@ import contextlib
 import io
 import runpy
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -205,6 +206,62 @@ class BrainCycleTests(unittest.TestCase):
         })
         with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
             self.assertEqual(run_brain_cycle([], tools=[{"type": "function"}]), "Hello")
+
+    def test_invalid_note_arguments_return_tool_error_without_saving(self):
+        invalid_arguments = (
+            None,
+            "not an object",
+            {"category": "todo"},
+            {"content": "Water plants"},
+            {"category": 42, "content": "Water plants"},
+            {"category": "todo", "content": ["Water plants"]},
+            {"category": "todo", "content": "Water plants", "target_person": 42},
+            {"category": "todo", "content": "  "},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(database, "DB_FILE", str(Path(directory) / "test.sqlite3")):
+                database.init_db()
+                for arguments in invalid_arguments:
+                    with self.subTest(arguments=arguments):
+                        run_brain_cycle = load_brain_cycle()
+                        query = Mock(side_effect=[
+                            {"role": "assistant", "content": None, "tool_calls": [{
+                                "id": "note_1", "function": {"name": "save_note", "arguments": arguments},
+                            }]},
+                            {"role": "assistant", "content": "Please clarify the reminder."},
+                        ])
+                        history = []
+                        with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+                            result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+                        self.assertEqual(result, "Please clarify the reminder.")
+                        self.assertEqual(history[1]["tool_call_id"], "note_1")
+                        self.assertIn("Error", history[1]["content"])
+                        self.assertEqual(database.get_active_notes(), [])
+
+    def test_valid_note_arguments_are_saved(self):
+        run_brain_cycle = load_brain_cycle()
+        query = Mock(side_effect=[
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "note_1", "function": {"name": "save_note", "arguments": {
+                    "category": "todo", "content": "Water plants", "target_person": "Marc",
+                }},
+            }]},
+            {"role": "assistant", "content": "Reminder saved."},
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(database, "DB_FILE", str(Path(directory) / "test.sqlite3")):
+                database.init_db()
+                history = []
+                with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+                    result = run_brain_cycle(history, tools=[{"type": "function"}])
+                notes = database.get_active_notes()
+
+        self.assertEqual(result, "Reminder saved.")
+        self.assertIn("saved successfully", history[1]["content"])
+        self.assertEqual(len(notes), 1)
+        self.assertEqual((notes[0]["category"], notes[0]["content"], notes[0]["target_person"]),
+                         ("todo", "Water plants", "Marc"))
 
     def test_scheduler_without_tools_never_executes_model_tool_calls(self):
         raw_call = '{"name": "save_note", "parameters": {"category": "reminder", "content": "test"}}'
