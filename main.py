@@ -93,11 +93,17 @@ def run_brain_cycle(history, tools=None):
                 if destination:
                     tool_content = get_live_traffic(destination)
             elif func_name == "save_note":
-                category = args.get("category")
-                target_person = args.get("target_person")
-                content = args.get("content")
-                note_id = database.save_note(category, target_person, content)
-                tool_content = f"Note saved successfully with ID {note_id}."
+                category = args.get("category") if isinstance(args, dict) else None
+                target_person = args.get("target_person") if isinstance(args, dict) else None
+                content = args.get("content") if isinstance(args, dict) else None
+                if (not isinstance(category, str) or not category.strip()
+                        or not isinstance(content, str) or not content.strip()
+                        or not isinstance(target_person, (str, type(None)))):
+                    tool_content = ("Error: A note requires a non-empty category and content, "
+                                    "and an optional text target person. Please ask the user to clarify.")
+                else:
+                    note_id = database.save_note(category, target_person, content)
+                    tool_content = f"Note saved successfully with ID {note_id}."
             elif func_name == "get_active_notes":
                 target_person = args.get("target_person")
                 notes = database.get_active_notes(target_person)
