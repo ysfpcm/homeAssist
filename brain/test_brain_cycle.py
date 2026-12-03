@@ -207,6 +207,76 @@ class BrainCycleTests(unittest.TestCase):
         with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
             self.assertEqual(run_brain_cycle([], tools=[{"type": "function"}]), "Hello")
 
+    def test_invalid_response_text_returns_tool_error(self):
+        for arguments in (None, "invalid", [], {}, {"response_text": None}, {"response_text": 42},
+                          {"response_text": ["Hello"]}, {"response_text": "  "}):
+            with self.subTest(arguments=arguments):
+                run_brain_cycle = load_brain_cycle()
+                query = Mock(side_effect=[
+                    {"role": "assistant", "content": None, "tool_calls": [{
+                        "id": "response_1", "function": {"name": "respond_to_user", "arguments": arguments},
+                    }]},
+                    {"role": "assistant", "content": "Please try again."},
+                ])
+                history = []
+                with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+                    result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+                self.assertEqual(result, "Please try again.")
+                self.assertEqual(history[1]["tool_call_id"], "response_1")
+                self.assertIn("Error", history[1]["content"])
+                self.assertEqual(query.call_count, 2)
+
+    def test_invalid_json_fallback_response_text_returns_tool_error(self):
+        run_brain_cycle = load_brain_cycle()
+        query = Mock(side_effect=[
+            {"role": "assistant", "content": '{"name": "respond_to_user", "parameters": {"response_text": null}}'},
+            {"role": "assistant", "content": "Please try again."},
+        ])
+        history = []
+        with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+            result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+        self.assertEqual(result, "Please try again.")
+        self.assertEqual(history[1]["tool_call_id"], "call_fallback")
+        self.assertIn("Error", history[1]["content"])
+
+    def test_missing_response_arguments_return_tool_error(self):
+        run_brain_cycle = load_brain_cycle()
+        query = Mock(side_effect=[
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "response_1", "function": {"name": "respond_to_user"}},
+            ]},
+            {"role": "assistant", "content": "Please try again."},
+        ])
+        history = []
+        with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+            result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+        self.assertEqual(result, "Please try again.")
+        self.assertEqual(history[1]["tool_call_id"], "response_1")
+        self.assertIn("Error", history[1]["content"])
+
+    def test_invalid_response_does_not_skip_other_tool_calls(self):
+        run_brain_cycle = load_brain_cycle()
+        query = Mock(side_effect=[
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "response_1", "function": {"name": "respond_to_user", "arguments": {"response_text": None}}},
+                {"id": "notes_1", "function": {"name": "get_active_notes", "arguments": {}}},
+            ]},
+            {"role": "assistant", "content": "There are no active notes."},
+        ])
+        history = []
+        with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+            with patch.object(database, "get_active_notes", return_value=[]) as get_notes:
+                result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+        get_notes.assert_called_once_with(None)
+        self.assertEqual(result, "There are no active notes.")
+        self.assertEqual([message["tool_call_id"] for message in history[1:3]], ["response_1", "notes_1"])
+        self.assertIn("Error", history[1]["content"])
+        self.assertEqual(history[2]["content"], "No active notes found.")
+
     def test_invalid_note_arguments_return_tool_error_without_saving(self):
         invalid_arguments = (
             None,
