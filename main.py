@@ -51,7 +51,7 @@ def run_brain_cycle(history, tools=None):
             try:
                 data = json.loads(json_str)
                 func_name = data.get("name")
-                args = data.get("parameters") or data.get("arguments") or {}
+                args = data.get("parameters", data.get("arguments", {}))
                 if func_name:
                     assistant_message["tool_calls"] = [{
                         "id": "call_fallback",
@@ -87,13 +87,17 @@ def run_brain_cycle(history, tools=None):
                         return response_text
                     tool_content = response_text
             elif func_name == "execute_smart_home_command":
-                command = args.get("command")
-                if command:
+                command = args.get("command") if isinstance(args, dict) else None
+                if not isinstance(command, str) or not command.strip():
+                    tool_content = "Error: A hardware command requires a non-empty text command."
+                else:
                     threading.Thread(target=execute_command, args=(command,), daemon=True).start()
                     tool_content = f"Hardware command '{command}' executed successfully."
             elif func_name == "check_traffic":
-                destination = args.get("destination")
-                if destination:
+                destination = args.get("destination") if isinstance(args, dict) else None
+                if not isinstance(destination, str) or not destination.strip():
+                    tool_content = "Error: A traffic check requires a non-empty text destination."
+                else:
                     tool_content = get_live_traffic(destination)
             elif func_name == "save_note":
                 category = args.get("category") if isinstance(args, dict) else None
@@ -108,13 +112,19 @@ def run_brain_cycle(history, tools=None):
                     note_id = database.save_note(category, target_person, content)
                     tool_content = f"Note saved successfully with ID {note_id}."
             elif func_name == "get_active_notes":
-                target_person = args.get("target_person")
-                notes = database.get_active_notes(target_person)
-                tool_content = json.dumps(notes) if notes else "No active notes found."
+                target_person = args.get("target_person") if isinstance(args, dict) else None
+                if not isinstance(args, dict) or not isinstance(target_person, (str, type(None))):
+                    tool_content = "Error: Notes require an optional text target person."
+                else:
+                    notes = database.get_active_notes(target_person)
+                    tool_content = json.dumps(notes) if notes else "No active notes found."
             elif func_name == "query_recent_events":
-                limit = args.get("limit", 10)
-                events = database.get_recent_events(limit)
-                tool_content = json.dumps(events)
+                limit = args.get("limit", 10) if isinstance(args, dict) else None
+                if type(limit) is not int or limit < 0:
+                    tool_content = "Error: The event limit must be a non-negative integer."
+                else:
+                    events = database.get_recent_events(limit)
+                    tool_content = json.dumps(events)
             
             history.append({
                 "role": "tool",

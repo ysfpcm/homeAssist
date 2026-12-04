@@ -333,6 +333,87 @@ class BrainCycleTests(unittest.TestCase):
         self.assertEqual((notes[0]["category"], notes[0]["content"], notes[0]["target_person"]),
                          ("todo", "Water plants", "Marc"))
 
+    def test_invalid_tool_arguments_return_errors_and_continue(self):
+        cases = {
+            "execute_smart_home_command": (None, "invalid", {}, {"command": 42}, {"command": "  "}),
+            "check_traffic": (None, [], {}, {"destination": 42}, {"destination": "  "}),
+            "get_active_notes": (None, "invalid", {"target_person": 42}),
+            "query_recent_events": (None, [], {"limit": "invalid"}, {"limit": True}, {"limit": -1}),
+        }
+        for name, invalid_arguments in cases.items():
+            for arguments in invalid_arguments:
+                with self.subTest(name=name, arguments=arguments):
+                    run_brain_cycle = load_brain_cycle()
+                    query = Mock(side_effect=[
+                        {"role": "assistant", "content": None, "tool_calls": [
+                            {"id": "invalid", "function": {"name": name, "arguments": arguments}},
+                            {"id": "valid", "function": {"name": "get_active_notes", "arguments": {}}},
+                        ]},
+                        {"role": "assistant", "content": "Please clarify."},
+                    ])
+                    history = []
+                    with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+                        with patch.object(database, "get_active_notes", return_value=[]) as get_notes:
+                            with patch.object(database, "get_recent_events") as get_events:
+                                with patch("threading.Thread") as thread:
+                                    result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+                    self.assertEqual(result, "Please clarify.")
+                    self.assertEqual(history[1]["tool_call_id"], "invalid")
+                    self.assertIn("Error", history[1]["content"])
+                    self.assertEqual(history[2]["content"], "No active notes found.")
+                    get_notes.assert_called_once_with(None)
+                    get_events.assert_not_called()
+                    thread.assert_not_called()
+                    run_brain_cycle.__globals__["get_live_traffic"].assert_not_called()
+
+    def test_invalid_json_fallback_arguments_return_tool_error(self):
+        for arguments in ("null", "[]", '""', "[1]"):
+            with self.subTest(arguments=arguments):
+                run_brain_cycle = load_brain_cycle()
+                query = Mock(side_effect=[
+                    {"role": "assistant", "content":
+                        '{"name": "query_recent_events", "parameters": ' + arguments + '}'},
+                    {"role": "assistant", "content": "Please clarify."},
+                ])
+                history = []
+                with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+                    with patch.object(database, "get_recent_events") as get_events:
+                        result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+                self.assertEqual(result, "Please clarify.")
+                self.assertEqual(history[1]["tool_call_id"], "call_fallback")
+                self.assertIn("Error", history[1]["content"])
+                get_events.assert_not_called()
+
+    def test_valid_tool_arguments_and_defaults_are_forwarded(self):
+        run_brain_cycle = load_brain_cycle()
+        run_brain_cycle.__globals__["get_live_traffic"].return_value = "Clear traffic."
+        query = Mock(side_effect=[
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "traffic", "function": {"name": "check_traffic", "arguments": {"destination": "Home"}}},
+                {"id": "notes", "function": {"name": "get_active_notes", "arguments": {"target_person": "Marc"}}},
+                {"id": "events", "function": {"name": "query_recent_events", "arguments": {}}},
+                {"id": "no_events", "function": {"name": "query_recent_events", "arguments": {"limit": 0}}},
+                {"id": "command", "function": {"name": "execute_smart_home_command", "arguments": {"command": "turn_on_lights"}}},
+            ]},
+            {"role": "assistant", "content": "Done."},
+        ])
+        history = []
+        with patch.dict(run_brain_cycle.__globals__, {"query_brain": query}):
+            with patch.object(database, "get_active_notes", return_value=[]) as get_notes:
+                with patch.object(database, "get_recent_events", return_value=[]) as get_events:
+                    with patch("threading.Thread") as thread:
+                        result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+        self.assertEqual(result, "Done.")
+        run_brain_cycle.__globals__["get_live_traffic"].assert_called_once_with("Home")
+        get_notes.assert_called_once_with("Marc")
+        self.assertEqual(get_events.call_args_list, [call(10), call(0)])
+        thread.assert_called_once_with(target=run_brain_cycle.__globals__["execute_command"],
+                                       args=("turn_on_lights",), daemon=True)
+        thread.return_value.start.assert_called_once_with()
+
     def test_scheduler_without_tools_never_executes_model_tool_calls(self):
         raw_call = '{"name": "save_note", "parameters": {"category": "reminder", "content": "test"}}'
         messages = (
