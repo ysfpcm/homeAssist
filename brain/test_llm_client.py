@@ -82,6 +82,44 @@ class OllamaClientTests(unittest.TestCase):
 
         self.assertEqual(result, message)
 
+    def test_optional_and_multiple_tool_calls_are_preserved(self):
+        for tool_calls in (None, [], [
+            {"function": {"name": "get_active_notes", "arguments": {}}},
+            {"function": {"name": "save_note", "arguments": None}},
+        ]):
+            with self.subTest(tool_calls=tool_calls):
+                message = {"role": "assistant", "content": None, "tool_calls": tool_calls}
+                response = MagicMock()
+                response.__enter__.return_value.read.return_value = json.dumps({"message": message}).encode("utf-8")
+                with patch.object(llm_client.urllib.request, "urlopen", return_value=response):
+                    result = llm_client.query_brain([{"role": "user", "content": "Hi"}])
+
+                self.assertEqual(result, message)
+
+    def test_malformed_tool_calls_return_recoverable_assistant_message(self):
+        malformed_calls = (
+            {},
+            "not a list",
+            [None],
+            [{}],
+            [{"function": None}],
+            [{"function": {}}],
+            [{"function": {"name": 42}}],
+            [{"function": {"name": " "}}],
+            [{"function": {"name": "get_active_notes", "arguments": {}}}, {}],
+        )
+        for tool_calls in malformed_calls:
+            with self.subTest(tool_calls=tool_calls):
+                response = MagicMock()
+                message = {"role": "assistant", "content": None, "tool_calls": tool_calls}
+                response.__enter__.return_value.read.return_value = json.dumps({"message": message}).encode("utf-8")
+                with patch.object(llm_client.urllib.request, "urlopen", return_value=response):
+                    result = llm_client.query_brain([{"role": "user", "content": "Hi"}])
+
+                self.assertEqual(result["role"], "assistant")
+                self.assertIn("invalid response", result["content"])
+                self.assertNotIn("tool_calls", result)
+
 
 if __name__ == "__main__":
     unittest.main()
