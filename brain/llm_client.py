@@ -138,6 +138,22 @@ def query_brain(conversation_history, tools=None):
     model_name = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
     return _call_ollama(conversation_history, tools, model=model_name)
 
+def _valid_tool_calls(tool_calls):
+    if tool_calls is None:
+        return True
+    if not isinstance(tool_calls, list):
+        return False
+    for tool_call in tool_calls:
+        if not isinstance(tool_call, dict):
+            return False
+        function = tool_call.get("function")
+        if not isinstance(function, dict):
+            return False
+        name = function.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return False
+    return True
+
 def _call_ollama(conversation_history, tools, model="llama3.1:8b"):
     url = "http://localhost:11434/api/chat"
     payload = {
@@ -157,7 +173,8 @@ def _call_ollama(conversation_history, tools, model="llama3.1:8b"):
                 result = None
             message = result.get('message') if isinstance(result, dict) else None
             if (not isinstance(message, dict) or message.get('role') != 'assistant'
-                    or not isinstance(message.get('content'), (str, type(None)))):
+                    or not isinstance(message.get('content'), (str, type(None)))
+                    or not _valid_tool_calls(message.get('tool_calls'))):
                 print("[Error]: Ollama returned an invalid response.")
                 return {"role": "assistant", "content": "My local brain returned an invalid response. Please try again."}
             return message

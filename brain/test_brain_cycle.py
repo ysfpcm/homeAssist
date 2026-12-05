@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import runpy
 import sys
 import tempfile
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, call, patch
 
 from brain import database
+from brain import llm_client
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +40,31 @@ def load_brain_cycle():
 
 
 class BrainCycleTests(unittest.TestCase):
+    def test_malformed_model_tool_calls_do_not_crash_or_execute_partial_batch(self):
+        run_brain_cycle = load_brain_cycle()
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {"function": {"name": "save_note", "arguments": {
+                    "category": "todo", "content": "Water the plants",
+                }}},
+                {},
+            ],
+        }
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({"message": message}).encode("utf-8")
+        history = [{"role": "user", "content": "Remember to water the plants"}]
+        with patch.dict(run_brain_cycle.__globals__, {"query_brain": llm_client.query_brain}):
+            with patch.object(llm_client.urllib.request, "urlopen", return_value=response):
+                with patch.object(database, "save_note") as save_note:
+                    result = run_brain_cycle(history, tools=[{"type": "function"}])
+
+        self.assertIn("invalid response", result)
+        save_note.assert_not_called()
+        self.assertEqual(history[-1]["content"], result)
+        self.assertNotIn("tool_calls", history[-1])
+
     def test_wake_word_session_does_not_dismiss_partial_words(self):
         cases = (
             ("It's quite cold", "GoOdByE!"),
