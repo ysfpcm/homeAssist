@@ -7,7 +7,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 from brain import database
 from brain import llm_client
@@ -40,6 +40,21 @@ def load_brain_cycle():
 
 
 class BrainCycleTests(unittest.TestCase):
+    def test_wake_word_listener_uses_configured_keyword(self):
+        app = load_brain_cycle().__globals__
+        listener_factory = Mock()
+        replacements = {
+            "WAKE_WORD": "custom_keyword",
+            "sr": types.SimpleNamespace(Microphone=MagicMock()),
+            "WakeWordListener": listener_factory,
+        }
+        with patch.dict(app, replacements), patch.object(database, "init_db"):
+            with patch("builtins.input", side_effect=["y", "exit"]):
+                with patch("threading.Thread"), contextlib.redirect_stdout(io.StringIO()):
+                    app["main"]()
+
+        listener_factory.assert_called_once_with(keyword="custom_keyword", callback=ANY)
+
     def test_malformed_model_tool_calls_do_not_crash_or_execute_partial_batch(self):
         run_brain_cycle = load_brain_cycle()
         message = {

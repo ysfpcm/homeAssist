@@ -11,7 +11,7 @@ from ears_mouth.messaging_client import TelegramBot
 from legs.legs_scheduler import ProactiveScheduler
 from eyes.eyes_interface import process_motion_event, process_webcam_detection, monitor_webcam_loop
 
-WAKE_WORD = "echo"
+WAKE_WORD = "gemma"
 DISMISSAL_WORDS = ["exit", "bye", "goodbye", "quit"]
 
 # Thread locks and state
@@ -274,7 +274,7 @@ def main():
                 if wake_word_listener:
                     wake_word_listener.start()
                 
-        wake_word_listener = WakeWordListener(keyword="gemma", callback=on_wake_word)
+        wake_word_listener = WakeWordListener(keyword=WAKE_WORD, callback=on_wake_word)
         wake_word_listener.start()
 
     print(f"Gemma ready. Type a command, or type 'voice' to activate microphone.")
