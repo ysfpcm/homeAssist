@@ -28,7 +28,7 @@ is_calibrated = False
 
 # Memories
 console_history = []
-telegram_history = []
+telegram_histories = {}
 
 def run_brain_cycle(history, tools=None):
     """Query the brain, execute any returned tools, and return the final text response."""
@@ -174,13 +174,10 @@ def process_message(user_input, history):
 def process_telegram_message(text, chat_id):
     """Callback triggered when Telegram bot receives a message."""
     global last_telegram_chat_id
-    last_telegram_chat_id = chat_id
-    
-    if not telegram_history:
-        telegram_history.append({"role": "system", "content": BASE_SYSTEM_PROMPT})
-        
     with telegram_lock:
-        return process_message(text, telegram_history)
+        last_telegram_chat_id = chat_id
+        history = telegram_histories.setdefault(chat_id, [{"role": "system", "content": BASE_SYSTEM_PROMPT}])
+        return process_message(text, history)
 
 def proactive_announce(announcement_text):
     """Announces a message locally via voice and pushes it to Telegram if available."""
@@ -202,7 +199,6 @@ def main():
     
     # 2. Initialize Memories
     console_history.append({"role": "system", "content": BASE_SYSTEM_PROMPT})
-    telegram_history.append({"role": "system", "content": BASE_SYSTEM_PROMPT})
     
     # 3. Start Telegram Polling Thread
     bot = TelegramBot()
