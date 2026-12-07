@@ -40,6 +40,26 @@ def load_brain_cycle():
 
 
 class BrainCycleTests(unittest.TestCase):
+    def test_telegram_conversations_are_isolated_by_chat(self):
+        app = load_brain_cycle().__globals__
+        requests = []
+
+        def query(history, tools=None):
+            requests.append([dict(message) for message in history])
+            return {"role": "assistant", "content": "Acknowledged"}
+
+        with patch.dict(app, {"get_home_context": Mock(return_value=""), "query_brain": query}):
+            with patch.object(database, "get_active_notes", return_value=[]):
+                app["process_telegram_message"]("First chat message", 101)
+                app["process_telegram_message"]("Second chat message", 202)
+                app["process_telegram_message"]("First chat follow-up", 101)
+
+        self.assertEqual([message["content"] for message in requests[1][1:]], ["Second chat message"])
+        self.assertEqual(
+            [message["content"] for message in requests[2][1:]],
+            ["First chat message", "Acknowledged", "First chat follow-up"],
+        )
+
     def test_wake_word_listener_uses_configured_keyword(self):
         app = load_brain_cycle().__globals__
         listener_factory = Mock()
